@@ -1,0 +1,85 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from . import config, models  # noqa: F401  (models must be imported so the tables are known)
+from . import security as sec
+from .db import Base, engine
+from .routers import admin, auth, chat, consult, content, doctors, hospitals
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    Base.metadata.create_all(engine)
+    yield
+
+
+# API docs are switched off so the admin API is not advertised.
+app = FastAPI(title="Swasthya Saathi", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+
+CSP = (
+    "default-src 'self'; "
+    "img-src 'self' data: https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://unpkg.com https://*.googleusercontent.com; "
+    "style-src 'self' 'unsafe-inline' https://unpkg.com https://accounts.google.com/gsi/style; "
+    "script-src 'self' https://unpkg.com https://accounts.google.com/gsi/client; "
+    "connect-src 'self' https://*.tile.openstreetmap.org https://*.basemaps.cartocdn.com https://server.arcgisonline.com https://accounts.google.com/gsi/; "
+    "frame-src 'self' https://accounts.google.com/gsi/; "
+    "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+)
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    # Browsers cannot add this header from another site, which blocks cross-site form posts.
+    if request.method in ("POST", "PUT", "PATCH", "DELETE") and request.url.path.startswith("/api") \
+            and request.headers.get("x-requested-with") != "fetch":
+        return JSONResponse({"detail": "Bad request"}, status_code=403)
+    resp = await call_next(request)
+    resp.headers["Content-Security-Policy"] = CSP
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    resp.headers["Permissions-Policy"] = "geolocation=(self), microphone=(self), camera=()"
+    if request.url.path.startswith("/api"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+for r in (auth.router, chat.router, hospitals.router, doctors.router, consult.router, content.router, admin.router):
+    app.include_router(r)
+
+app.mount("/static", StaticFiles(directory=config.BASE / "static"), name="static")
+
+
+@app.get("/", include_in_schema=False)
+def index():
+    return FileResponse(config.BASE / "static" / "index.html")
+
+
+# The admin screen files live outside /static and honour the optional IP allow-list.
+ADMIN_FILES = {"": "index.html", "app.js": "admin.js"}
+
+
+@app.get("/admin", include_in_schema=False)
+@app.get("/admin/", include_in_schema=False)
+def admin_page(request: Request):
+    if not sec.admin_ip_ok(request):
+        raise HTTPException(404, "Not found")
+    return FileResponse(config.BASE / "admin_ui" / "index.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/admin/app.js", include_in_schema=False)
+@app.get("/admin/admin.js", include_in_schema=False)
+def admin_js(request: Request):
+    if not sec.admin_ip_ok(request):
+        raise HTTPException(404, "Not found")
+    return FileResponse(config.BASE / "admin_ui" / "admin.js", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/admin/admin.css", include_in_schema=False)
+def admin_css(request: Request):
+    if not sec.admin_ip_ok(request):
+        raise HTTPException(404, "Not found")
+    return FileResponse(config.BASE / "admin_ui" / "admin.css", headers={"Cache-Control": "no-store"})
