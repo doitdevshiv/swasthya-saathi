@@ -1034,17 +1034,17 @@
     app.innerHTML = '<section class="wrap"><div class="card form"><h1>' + esc(t("forgot_password_title")) + '</h1>' +
       '<p class="sub">Enter your registered mobile number or email address to receive a secure 6-digit verification code.</p>' +
       '<form id="fpf">' +
-      inp("identifier", t("f_identifier"), { req: 1, max: 160 }) +
+      inp("identifier", t("f_identifier"), { req: 1, max: 160, placeholder: "e.g. user@gmail.com or 10-digit mobile" }) +
       '<p class="err" role="alert"></p><button class="btn" type="submit">' + esc(t("btn_send_code")) + '</button></form>' +
       '<p style="margin-top:12px"><a href="#/login">← Back to Login</a></p></div></section>';
 
     onSubmit($("#fpf"), async function (o) {
       var res = await api("/api/auth/forgot-password", { method: "POST", body: o });
-      if (res.token) {
+      if (res && res.token) {
         drawResetForm(res.token, res.masked_target, res.test_otp_hint);
       } else {
-        alert(res.message);
-        location.hash = "#/login";
+        var errEl = $("#fpf .err");
+        if (errEl) errEl.textContent = (res && res.message) || "Could not initiate verification code dispatch.";
       }
     });
   }

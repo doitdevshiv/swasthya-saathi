@@ -6,7 +6,7 @@ from urllib.parse import quote
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from .. import config, models as m, security as sec, services as svc
@@ -603,29 +603,30 @@ def forgot_password(body: ForgotPasswordIn, request: Request, db: Session = Depe
     sec.limit("forgot-pw", ip, 10, 900)
     raw_id = body.identifier.strip()
 
-    phone_digits = svc.normalize_phone(raw_id)
-    email_clean = raw_id.lower()
-
     user = None
-    if phone_digits and len(phone_digits) == 10:
-        user = db.scalar(select(m.User).where(m.User.phone == phone_digits))
-    if not user and "@" in email_clean:
-        user = db.scalar(select(m.User).where(m.User.email == email_clean))
+    if "@" in raw_id:
+        email_clean = raw_id.lower().strip()
+        user = db.scalar(select(m.User).where(func.lower(func.trim(m.User.email)) == email_clean))
+    else:
+        phone_digits = svc.normalize_phone(raw_id)
+        if phone_digits and len(phone_digits) >= 10:
+            target_phone = phone_digits[-10:]
+            user = db.scalar(select(m.User).where(m.User.phone == target_phone))
+        elif phone_digits:
+            user = db.scalar(select(m.User).where(m.User.phone == phone_digits))
 
     if not user:
-        return {
-            "ok": True,
-            "message": "If an account is registered with this number or email, a 6-digit OTP verification code has been dispatched to its registered email.",
-            "token": None
-        }
-
-    if not user.email:
         raise HTTPException(
-            400,
-            "This account does not have a registered email address. Password reset requires a registered email. Please contact the administrator at shivxmu@gmail.com."
+            404,
+            f"No registered account was found matching '{raw_id}'. Please check your registered email address or mobile number."
         )
 
-    from sqlalchemy import update
+    if not user.email or not user.email.strip():
+        raise HTTPException(
+            400,
+            f"Account '{user.name}' ({raw_id}) does not have a registered email address. Password reset requires an email address. Please contact the administrator at shivxmu@gmail.com."
+        )
+
     from datetime import timedelta
     db.execute(
         update(m.PasswordReset)
@@ -648,17 +649,6 @@ def forgot_password(body: ForgotPasswordIn, request: Request, db: Session = Depe
     svc.audit(db, user, "password_reset_requested", "user", user.id, f"OTP dispatched to email {user.email}", ip)
     db.commit()
 
-    # Dispatch email via mailer service
-    from .. import mailer
-    sent, mail_err = mailer.send_otp_email(user.email, user.name, otp)
-    hint_code = None
-    if not sent:
-        import logging
-        logging.getLogger("swasthya_saathi").warning("OTP email dispatch warning for %s: %s (OTP: %s)", user.email, mail_err, otp)
-        # If Resend trial restriction prevents sending to secondary test address:
-        if "only send testing emails to your own email address" in mail_err.lower():
-            hint_code = otp
-
     # Mask email cleanly
     e_parts = user.email.split("@")
     name_part = e_parts[0]
@@ -667,6 +657,22 @@ def forgot_password(body: ForgotPasswordIn, request: Request, db: Session = Depe
         masked_email = f"{name_part[:2]}***{name_part[-1]}@{dom_part}"
     else:
         masked_email = f"{name_part[:1]}*@{dom_part}"
+
+    # Dispatch email via mailer service
+    from .. import mailer
+    sent, mail_err = mailer.send_otp_email(user.email, user.name, otp)
+    hint_code = None
+    if not sent:
+        import logging
+        logging.getLogger("swasthya_saathi").error("OTP email dispatch failed for %s: %s (OTP: %s)", user.email, mail_err, otp)
+        # If Resend trial restriction prevents sending to secondary test address:
+        if "only send testing emails to your own email address" in (mail_err or "").lower():
+            hint_code = otp
+        else:
+            raise HTTPException(
+                502,
+                f"Failed to deliver verification code to {masked_email}. Email dispatch error: {mail_err}. Please ensure SMTP settings are active on your deployment or contact support."
+            )
 
     res_payload = {
         "ok": True,
