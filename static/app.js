@@ -528,37 +528,60 @@
   function allVoices() { try { return "speechSynthesis" in window ? speechSynthesis.getVoices() : []; } catch (e) { return []; } }
   function langVoices() { return allVoices().filter(function (v) { return v.lang && v.lang.toLowerCase().replace("_", "-").indexOf(lang) === 0; }); }
 
+  var ttsToken = 0;
   async function speak(text, force) {
     var spk = $("#spk");
     if (!force && spk && !spk.checked) return;
     stopSpeech();
 
+    var myToken = ++ttsToken;
     var sel = $("#voice");
     var chosen = (sel && sel.value) ? sel.value : (localStorage.getItem("voice-" + lang) || "");
-    if (!chosen && serverVoices.length) chosen = "eleven:" + serverVoices[0].id;
+    if (!chosen && serverVoices.length && elevenEnabled) chosen = "eleven:" + serverVoices[0].id;
 
     // 1. High-fidelity Neural AI Voice Pack via ElevenLabs
     if (chosen && chosen.indexOf("eleven:") === 0) {
       var voiceId = chosen.replace("eleven:", "");
+      var vItem = serverVoices.filter(function (x) { return x.id === voiceId; })[0];
+      var vTitle = vItem ? vItem.name : "Neural Voice";
+      var note = $("#vnote");
+      if (note) note.textContent = "⏳ Generating " + vTitle + " voice...";
+
       try {
         var res = await fetch("/api/tts", {
           method: "POST",
           headers: { "Content-Type": "application/json", "x-requested-with": "fetch" },
           body: JSON.stringify({ text: text, voice_id: voiceId, lang: lang })
         });
+
+        if (myToken !== ttsToken) return;
+
         if (res.ok) {
           var blob = await res.blob();
           var audioUrl = URL.createObjectURL(blob);
+          if (activeAudio) { activeAudio.pause(); activeAudio = null; }
           activeAudio = new Audio(audioUrl);
           activeAudio.onended = function () { activeAudio = null; };
           activeAudio.onerror = function () { activeAudio = null; fallbackSpeak(text); };
           await activeAudio.play();
+          if (note) note.textContent = "✨ Speaking: " + vTitle + " (ElevenLabs Studio HD)";
           return;
+        } else {
+          if (note) {
+            if (res.status === 503) {
+              note.textContent = "⚠️ ElevenLabs key missing in Render (using device " + vTitle + ")";
+            } else {
+              note.textContent = "⚠️ Voice API returned " + res.status + " (using device " + vTitle + ")";
+            }
+          }
         }
-      } catch (e) {}
+      } catch (e) {
+        if (note) note.textContent = "⚠️ Audio playback error (using device " + vTitle + ")";
+      }
     }
 
-    // 2. Fallback to client browser synthesis
+    if (myToken !== ttsToken) return;
+    // 2. Fallback to client browser synthesis with distinct pitch & speed per persona
     fallbackSpeak(text);
   }
 
@@ -567,15 +590,51 @@
     try {
       speechSynthesis.cancel();
       var u = new SpeechSynthesisUtterance(String(text).replace(/[*_#`>~|]/g, "").replace(/\s*\n+\s*/g, ". "));
-      u.lang = code();
-      u.rate = parseFloat(($("#rate") || {}).value) || 0.95;
       var sel = $("#voice"), v = null, all = allVoices();
-      if (sel && sel.value && sel.value.indexOf("eleven:") !== 0) {
-        v = all.filter(function (x) { return x.name === sel.value; })[0];
+      var chosenVal = (sel && sel.value) ? sel.value : (localStorage.getItem("voice-" + lang) || "");
+      var baseRate = parseFloat(($("#rate") || {}).value) || 0.95;
+      var pitch = 1.0;
+      var rateMultiplier = 1.0;
+      var personaName = "";
+
+      if (chosenVal && chosenVal.indexOf("eleven:") === 0) {
+        var vid = chosenVal.replace("eleven:", "");
+        var vItem = serverVoices.filter(function (x) { return x.id === vid; })[0];
+        personaName = vItem ? vItem.name : "AI Doctor";
+        var isFemale = (vid === "EXAVITQu4vr4xnSDxMaL" || vid === "Xb7hH8MSUJpSbSDYk0k2" || vid === "cgSgspJ2msm6clMCkdW9");
+        var femaleVoices = all.filter(function (x) { return /female|zira|samantha|karen|victoria|moira|tessa|veena|catherine|susan/i.test(x.name); });
+        var maleVoices = all.filter(function (x) { return /male|david|george|mark|alex|daniel|fred|rishi|ravi/i.test(x.name); });
+
+        if (isFemale && femaleVoices.length) {
+          v = femaleVoices[vid === "Xb7hH8MSUJpSbSDYk0k2" && femaleVoices.length > 1 ? 1 : 0];
+        } else if (!isFemale && maleVoices.length) {
+          v = maleVoices[vid === "JBFqnCBsd6RMkjVDRZzb" && maleVoices.length > 1 ? 1 : 0];
+        }
+
+        // Distinct pitch and speed per persona
+        if (vid === "EXAVITQu4vr4xnSDxMaL") { pitch = 1.15; rateMultiplier = 1.0; } // Dr. Sarah
+        else if (vid === "N2lVS1w4EtoT3dr4eOWO") { pitch = 0.82; rateMultiplier = 0.92; } // Dr. Brian
+        else if (vid === "Xb7hH8MSUJpSbSDYk0k2") { pitch = 1.30; rateMultiplier = 1.05; } // Alice
+        else if (vid === "JBFqnCBsd6RMkjVDRZzb") { pitch = 0.72; rateMultiplier = 0.88; } // Dr. George
+        else if (vid === "cgSgspJ2msm6clMCkdW9") { pitch = 1.05; rateMultiplier = 1.02; } // Dr. Jessica
+      } else if (chosenVal) {
+        v = all.filter(function (x) { return x.name === chosenVal; })[0];
       }
-      if (!v) v = langVoices()[0];
-      if (v) { u.voice = v; if (v.lang) u.lang = v.lang; }
+
+      if (!v) v = langVoices()[0] || all[0];
+      if (v) {
+        u.voice = v;
+        u.lang = v.lang || code();
+      } else {
+        u.lang = code();
+      }
+      u.pitch = pitch;
+      u.rate = Math.max(0.6, Math.min(1.4, baseRate * rateMultiplier));
       speechSynthesis.speak(u);
+      var note = $("#vnote");
+      if (note && personaName) {
+        note.textContent = "🎙️ Speaking: " + personaName + " (Device voice: " + (v ? v.name.split(" - ")[0] : "Default") + ")";
+      }
     } catch (e) {}
   }
 
@@ -585,11 +644,18 @@
     var optHtml = "";
 
     // A. Studio ElevenLabs Neural Voices
-    if (serverVoices.length) {
+    if (serverVoices.length && elevenEnabled) {
       optHtml += '<optgroup label="🌟 ElevenLabs Studio AI Voice Packs">';
       serverVoices.forEach(function (v) {
         var val = "eleven:" + v.id;
         optHtml += '<option value="' + esc(val) + '">' + esc(v.title) + '</option>';
+      });
+      optHtml += '</optgroup>';
+    } else if (serverVoices.length && !elevenEnabled) {
+      optHtml += '<optgroup label="⚠️ ElevenLabs (Requires ELEVENLABS_API_KEY in Render)">';
+      serverVoices.forEach(function (v) {
+        var val = "eleven:" + v.id;
+        optHtml += '<option value="' + esc(val) + '">' + esc(v.name) + ' [Requires ELEVENLABS_API_KEY on Render]</option>';
       });
       optHtml += '</optgroup>';
     }
@@ -608,12 +674,14 @@
     if (saved) {
       sel.value = saved;
     }
-    if (!sel.value && serverVoices.length) {
+    if (!sel.value && serverVoices.length && elevenEnabled) {
       sel.value = "eleven:" + serverVoices[0].id;
+    } else if (!sel.value && list.length) {
+      sel.value = list[0].name;
     }
     var note = $("#vnote");
     if (note) {
-      note.textContent = serverVoices.length ? "✨ Studio AI Voice Active" : (list.length ? "" : t("talk_novoice"));
+      note.textContent = elevenEnabled ? "✨ Studio AI Voice Active" : "⚠️ Device fallback active (add ELEVENLABS_API_KEY in Render)";
     }
   }
 
@@ -640,7 +708,13 @@
       fillVoices();
     }
     if ("speechSynthesis" in window) speechSynthesis.onvoiceschanged = fillVoices;
-    $("#voice").addEventListener("change", function () { try { localStorage.setItem("voice-" + lang, this.value); } catch (e) {} speak(t("talk_hello"), true); });
+    $("#voice").addEventListener("change", function () {
+      try { localStorage.setItem("voice-" + lang, this.value); } catch (e) {}
+      var note = $("#vnote");
+      var text = this.options[this.selectedIndex] ? this.options[this.selectedIndex].text : this.value;
+      if (note) note.textContent = "🎙️ Selected: " + text;
+      speak(t("talk_hello"), true);
+    });
     $("#rate").addEventListener("change", function () { try { localStorage.setItem("rate", this.value); } catch (e) {} });
     $("#vtest").addEventListener("click", function () { speak(t("talk_hello"), true); });
 
