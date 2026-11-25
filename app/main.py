@@ -63,16 +63,20 @@ for r in (auth.router, chat.router, hospitals.router, doctors.router, consult.ro
 
 @app.get("/api/db-status")
 def db_status_check(db: Session = Depends(get_db)):
+    import os
     is_sqlite = config.DATABASE_URL.startswith("sqlite")
     target = "sqlite (local file)" if is_sqlite else (config.DATABASE_URL.split("@")[-1] if "@" in config.DATABASE_URL else "postgresql")
     user_count = db.scalar(select(func.count(models.User.id)))
     admin_count = db.scalar(select(func.count(models.User.id)).where(models.User.role == "admin"))
+    relevant_env_keys = [k for k in os.environ.keys() if any(w in k.upper() for w in ["DATA", "URL", "DB", "POSTGRES", "SUPA", "PROXY", "COOKIE"])]
     return {
         "status": "online",
         "database_type": "sqlite" if is_sqlite else "postgresql",
         "database_target": target,
         "users_in_database": user_count,
         "admins_in_database": admin_count,
+        "has_DATABASE_URL_env": bool(os.getenv("DATABASE_URL") or os.getenv("database_url")),
+        "detected_env_keys": relevant_env_keys,
     }
 
 

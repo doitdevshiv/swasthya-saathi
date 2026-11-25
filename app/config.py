@@ -15,7 +15,10 @@ def _flag(name: str, default: str = "0") -> bool:
     return os.getenv(name, default).strip().lower() in ("1", "true", "yes")
 
 
-_raw_db_url = os.getenv("DATABASE_URL", f"sqlite:///{BASE / 'data' / 'app.db'}")
+_raw_db_url = (os.getenv("DATABASE_URL") or os.getenv("database_url") or "").strip().strip("'\"")
+if not _raw_db_url:
+    _raw_db_url = f"sqlite:///{BASE / 'data' / 'app.db'}"
+
 if _raw_db_url.startswith("postgresql://"):
     DATABASE_URL = _raw_db_url.replace("postgresql://", "postgresql+psycopg://", 1)
 elif _raw_db_url.startswith("postgres://"):
