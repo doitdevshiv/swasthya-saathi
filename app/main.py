@@ -5,9 +5,12 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
 from . import config, models  # noqa: F401  (models must be imported so the tables are known)
 from . import security as sec
-from .db import Base, engine
+from .db import Base, engine, get_db
 from .routers import admin, auth, chat, consult, content, doctors, hospitals
 
 logger = logging.getLogger("swasthya_saathi")
@@ -56,6 +59,22 @@ async def guard(request: Request, call_next):
 
 for r in (auth.router, chat.router, hospitals.router, doctors.router, consult.router, content.router, admin.router):
     app.include_router(r)
+
+
+@app.get("/api/health")
+def health_check(db: Session = Depends(get_db)):
+    is_sqlite = config.DATABASE_URL.startswith("sqlite")
+    target = "sqlite (local file)" if is_sqlite else (config.DATABASE_URL.split("@")[-1] if "@" in config.DATABASE_URL else "postgresql")
+    user_count = db.scalar(select(func.count(models.User.id)))
+    admin_count = db.scalar(select(func.count(models.User.id)).where(models.User.role == "admin"))
+    return {
+        "status": "healthy",
+        "database_type": "sqlite" if is_sqlite else "postgresql",
+        "database_target": target,
+        "users_in_database": user_count,
+        "admins_in_database": admin_count,
+    }
+
 
 app.mount("/static", StaticFiles(directory=config.BASE / "static"), name="static")
 
