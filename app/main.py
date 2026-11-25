@@ -61,14 +61,14 @@ for r in (auth.router, chat.router, hospitals.router, doctors.router, consult.ro
     app.include_router(r)
 
 
-@app.get("/api/health")
-def health_check(db: Session = Depends(get_db)):
+@app.get("/api/db-status")
+def db_status_check(db: Session = Depends(get_db)):
     is_sqlite = config.DATABASE_URL.startswith("sqlite")
     target = "sqlite (local file)" if is_sqlite else (config.DATABASE_URL.split("@")[-1] if "@" in config.DATABASE_URL else "postgresql")
     user_count = db.scalar(select(func.count(models.User.id)))
     admin_count = db.scalar(select(func.count(models.User.id)).where(models.User.role == "admin"))
     return {
-        "status": "healthy",
+        "status": "online",
         "database_type": "sqlite" if is_sqlite else "postgresql",
         "database_target": target,
         "users_in_database": user_count,
