@@ -126,7 +126,7 @@
       '<p style="font-size:0.85rem;color:#64748b;margin:0 0 20px 0">Authorised administrative personnel only. All access is cryptographically audited.</p>' +
       '<form id="lf">' +
       '<div class="auth-input-group"><label>Admin Email</label><input name="email" type="email" autocomplete="username" required placeholder="admin@domain.com"></div>' +
-      '<div class="auth-input-group"><label>Password</label><div style="position:relative;display:flex;align-items:center"><input name="password" type="password" autocomplete="current-password" required placeholder="••••••••" style="width:100%;padding-right:42px"><button type="button" aria-label="Toggle password visibility" title="Show/Hide Password" style="position:absolute;right:8px;background:none;border:none;cursor:pointer;font-size:1.15rem;padding:4px;color:#64748b" onclick="var inp=this.previousElementSibling;var isP=inp.type===\'password\';inp.type=isP?\'text\':\'password\';this.textContent=isP?\'🙈\':\'👁️\';">👁️</button></div></div>' +
+      '<div class="auth-input-group"><label>Password</label><div style="position:relative;display:flex;align-items:center"><input name="password" type="password" autocomplete="current-password" required placeholder="••••••••" style="width:100%;padding-right:42px"><button type="button" class="admin-pw-toggle" aria-label="Toggle password visibility" title="Show/Hide Password" style="position:absolute;right:8px;background:none;border:none;cursor:pointer;font-size:1.15rem;padding:4px;color:#64748b">👁️</button></div></div>' +
       '<div style="display:flex;justify-content:flex-end;margin:4px 0 12px 0"><a href="/#/forgot-password" style="font-size:0.8rem;color:#0d6b57;text-decoration:none;font-weight:600">Forgot Password?</a></div>' +
       '<p class="err" role="alert" id="le" style="color:#ef4444;font-size:0.85rem;margin:8px 0">' + esc(msg || "") + '</p>' +
       '<div style="display:flex;gap:10px;margin-top:20px">' +
@@ -163,7 +163,7 @@
       '<div class="auth-input-group"><label>Full Name</label><input name="name" required placeholder="Administrator Full Name"></div>' +
       '<div class="auth-input-group"><label>Admin Email</label><input name="email" type="email" required placeholder="admin@domain.com"></div>' +
       '<div class="auth-input-group"><label>Mobile Phone</label><input name="phone" type="tel" pattern="[6-9][0-9]{9}" placeholder="9876543210 (10 digits)"></div>' +
-      '<div class="auth-input-group"><label>Password</label><div style="position:relative;display:flex;align-items:center"><input name="password" type="password" minlength="8" required placeholder="At least 8 characters" style="width:100%;padding-right:42px"><button type="button" aria-label="Toggle password visibility" title="Show/Hide Password" style="position:absolute;right:8px;background:none;border:none;cursor:pointer;font-size:1.15rem;padding:4px;color:#64748b" onclick="var inp=this.previousElementSibling;var isP=inp.type===\'password\';inp.type=isP?\'text\':\'password\';this.textContent=isP?\'🙈\':\'👁️\';">👁️</button></div></div>' +
+      '<div class="auth-input-group"><label>Password</label><div style="position:relative;display:flex;align-items:center"><input name="password" type="password" minlength="8" required placeholder="At least 8 characters" style="width:100%;padding-right:42px"><button type="button" class="admin-pw-toggle" aria-label="Toggle password visibility" title="Show/Hide Password" style="position:absolute;right:8px;background:none;border:none;cursor:pointer;font-size:1.15rem;padding:4px;color:#64748b">👁️</button></div></div>' +
       '<div class="auth-input-group"><label>Master Admin Invite Key</label><input name="invite_key" required placeholder="SAATHI-ADM-XXXXXXXX" style="font-family:monospace;font-size:1.05rem;letter-spacing:1px"></div>' +
       '<p class="err" role="alert" id="re" style="color:#ef4444;font-size:0.85rem;margin:8px 0">' + esc(msg || "") + '</p>' +
       '<div style="display:flex;gap:10px;margin-top:20px">' +
@@ -734,6 +734,19 @@
         return;
       }
     } catch (x) { fail(x); }
+  });
+
+  // Delegated click listener for password visibility toggles (CSP compliant)
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest(".admin-pw-toggle, .pw-toggle-btn");
+    if (!btn) return;
+    e.preventDefault();
+    var inp = btn.previousElementSibling;
+    if (!inp) inp = btn.parentElement ? btn.parentElement.querySelector("input") : null;
+    if (!inp) return;
+    var isP = inp.type === "password";
+    inp.type = isP ? "text" : "password";
+    btn.textContent = isP ? "🙈" : "👁️";
   });
 
   (async function init() {

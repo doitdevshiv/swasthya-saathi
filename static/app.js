@@ -67,10 +67,24 @@
       (o.placeholder ? ' placeholder="' + esc(o.placeholder) + '"' : "") + '>';
     if (isPw) {
       inputHtml = '<div class="pw-wrap">' + inputHtml +
-        '<button type="button" class="pw-toggle-btn" aria-label="Toggle password visibility" title="Show/Hide Password" onclick="var inp=this.previousElementSibling;var isP=inp.type===\'password\';inp.type=isP?\'text\':\'password\';this.textContent=isP?\'🙈\':\'👁️\';this.title=isP?\'Hide Password\':\'Show Password\';">👁️</button></div>';
+        '<button type="button" class="pw-toggle-btn" aria-label="Toggle password visibility" title="Show/Hide Password">👁️</button></div>';
     }
     return '<label class="f"><span>' + esc(label) + '</span>' + inputHtml + '</label>';
   }
+
+  // Delegated click listener for password visibility toggles (CSP compliant)
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest(".pw-toggle-btn");
+    if (!btn) return;
+    e.preventDefault();
+    var inp = btn.previousElementSibling;
+    if (!inp) inp = btn.parentElement ? btn.parentElement.querySelector("input") : null;
+    if (!inp) return;
+    var isP = inp.type === "password";
+    inp.type = isP ? "text" : "password";
+    btn.textContent = isP ? "🙈" : "👁️";
+    btn.title = isP ? "Hide Password" : "Show Password";
+  });
   function tileHtml(href, ic, title, desc, red) {
     return '<a class="tile' + (red ? " red" : "") + '" href="' + href + '"><span class="ic">' + ICON[ic] + '</span><span><b>' + esc(title) + '</b><small>' + esc(desc) + '</small></span></a>';
   }
