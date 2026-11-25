@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
@@ -9,10 +10,16 @@ from . import security as sec
 from .db import Base, engine
 from .routers import admin, auth, chat, consult, content, doctors, hospitals
 
+logger = logging.getLogger("swasthya_saathi")
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    # Log database target without leaking credentials
+    db_target = config.DATABASE_URL.split("@")[-1] if "@" in config.DATABASE_URL else config.DATABASE_URL[:20]
+    logger.info("Initializing database schema on target: %s", db_target)
     Base.metadata.create_all(engine)
+    logger.info("Database ready.")
     yield
 
 
