@@ -63,5 +63,6 @@ SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
 SMTP_FROM = os.getenv("SMTP_FROM", os.getenv("SMTP_USER", "admin@example.org"))
 SMTP_FROM_NAME = os.getenv("SMTP_FROM_NAME", "Swasthya Saathi Security")
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "")
+BREVO_API_KEY = os.getenv("BREVO_API_KEY", "")
 
 LANGS = ("en", "hi", "mr")

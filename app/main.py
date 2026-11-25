@@ -68,7 +68,7 @@ def db_status_check(db: Session = Depends(get_db)):
     target = "sqlite (local file)" if is_sqlite else (config.DATABASE_URL.split("@")[-1] if "@" in config.DATABASE_URL else "postgresql")
     user_count = db.scalar(select(func.count(models.User.id)))
     admin_count = db.scalar(select(func.count(models.User.id)).where(models.User.role == "admin"))
-    relevant_env_keys = [k for k in os.environ.keys() if any(w in k.upper() for w in ["DATA", "URL", "DB", "POSTGRES", "SUPA", "PROXY", "COOKIE", "SMTP", "RESEND", "GOOGLE"])]
+    relevant_env_keys = [k for k in os.environ.keys() if any(w in k.upper() for w in ["DATA", "URL", "DB", "POSTGRES", "SUPA", "PROXY", "COOKIE", "SMTP", "RESEND", "BREVO", "GOOGLE"])]
     smtp_ok = bool(config.SMTP_USER and config.SMTP_PASSWORD)
     return {
         "status": "online",
@@ -81,6 +81,7 @@ def db_status_check(db: Session = Depends(get_db)):
             "host": config.SMTP_HOST,
             "port": config.SMTP_PORT,
             "user": (config.SMTP_USER[:2] + "***@" + config.SMTP_USER.split("@")[1]) if "@" in config.SMTP_USER else (config.SMTP_USER or "Not configured"),
+            "has_brevo": bool(config.BREVO_API_KEY),
             "has_resend_fallback": bool(config.RESEND_API_KEY)
         },
         "has_DATABASE_URL_env": bool(os.getenv("DATABASE_URL") or os.getenv("database_url")),

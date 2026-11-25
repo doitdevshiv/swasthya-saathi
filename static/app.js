@@ -1041,7 +1041,7 @@
     onSubmit($("#fpf"), async function (o) {
       var res = await api("/api/auth/forgot-password", { method: "POST", body: o });
       if (res && res.token) {
-        drawResetForm(res.token, res.masked_target, res.test_otp_hint);
+        drawResetForm(res.token, res.masked_target);
       } else {
         var errEl = $("#fpf .err");
         if (errEl) errEl.textContent = (res && res.message) || "Could not initiate verification code dispatch.";
@@ -1049,11 +1049,8 @@
     });
   }
 
-  function drawResetForm(token, target, hint) {
+  function drawResetForm(token, target) {
     var subText = 'A 6-digit verification code has been dispatched to your registered email <b>' + esc(target) + '</b>. Please check your inbox (and spam folder) and enter it below.';
-    if (hint) {
-      subText += '<div style="margin-top:10px;padding:8px 12px;background:#fef3c7;border:1px solid #fde68a;border-radius:8px;font-size:0.85rem;color:#92400e"><b>Resend Sandbox Notice:</b> Resend trial tier allows delivery directly to the account owner (shivxmu@gmail.com). For this address, use code: <b style="letter-spacing:2px;font-family:monospace;font-size:1.1rem;color:#0d6b57">' + esc(hint) + '</b></div>';
-    }
     app.innerHTML = '<section class="wrap"><div class="card form"><h1>' + esc(t("btn_reset_password")) + '</h1>' +
       '<p class="sub">' + subText + '</p>' +
       '<form id="rpf">' +

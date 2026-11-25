@@ -661,28 +661,20 @@ def forgot_password(body: ForgotPasswordIn, request: Request, db: Session = Depe
     # Dispatch email via mailer service
     from .. import mailer
     sent, mail_err = mailer.send_otp_email(user.email, user.name, otp)
-    hint_code = None
     if not sent:
         import logging
         logging.getLogger("swasthya_saathi").error("OTP email dispatch failed for %s: %s (OTP: %s)", user.email, mail_err, otp)
-        # If Resend trial restriction prevents sending to secondary test address:
-        if "only send testing emails to your own email address" in (mail_err or "").lower():
-            hint_code = otp
-        else:
-            raise HTTPException(
-                502,
-                f"Failed to deliver verification code to {masked_email}. Email dispatch error: {mail_err}. Please ensure SMTP settings are active on your deployment or contact support."
-            )
+        raise HTTPException(
+            502,
+            f"Failed to deliver verification code to {masked_email}. {mail_err}"
+        )
 
-    res_payload = {
+    return {
         "ok": True,
         "token": reset_token,
         "masked_target": masked_email,
         "message": f"A 6-digit verification code has been dispatched to {masked_email}. Enter it below with your new password."
     }
-    if hint_code:
-        res_payload["test_otp_hint"] = hint_code
-    return res_payload
 
 
 @router.post("/reset-password")

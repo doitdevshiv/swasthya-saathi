@@ -93,7 +93,41 @@ Regards,
 Swasthya Saathi Security Team
 """
 
-    # 1. Option A: Primary SMTP (Google Gmail App Password, Outlook, AWS SES) - sends to ANY email
+    # 1. Option A: Brevo REST API (over HTTPS Port 443 - works on Render Free Tier and sends to ANY email)
+    if config.BREVO_API_KEY:
+        try:
+            sender_email = config.SMTP_FROM or config.SMTP_USER or "shivxmu@gmail.com"
+            res = httpx.post(
+                "https://api.brevo.com/v3/smtp/email",
+                headers={
+                    "api-key": config.BREVO_API_KEY,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json"
+                },
+                json={
+                    "sender": {"name": config.SMTP_FROM_NAME, "email": sender_email},
+                    "to": [{"email": clean_email, "name": name}],
+                    "subject": subject,
+                    "htmlContent": html_content,
+                    "textContent": text_content
+                },
+                timeout=8.0
+            )
+            if res.status_code in (200, 201):
+                logger.info("OTP email successfully sent via Brevo API to %s", clean_email)
+                return True, "Email sent successfully via Brevo API."
+            else:
+                try:
+                    res_json = res.json()
+                    err_msg = res_json.get("message", res.text)
+                except Exception:
+                    err_msg = res.text or f"Status {res.status_code}"
+                logger.warning("Brevo API delivery failed for %s (%s): %s", clean_email, res.status_code, err_msg)
+        except Exception as e:
+            logger.warning("Brevo API network error for %s: %s", clean_email, e)
+
+    # 2. Option B: Primary SMTP (Google Gmail App Password, Outlook - works locally; blocked on Render Free Tier)
+    smtp_err_note = ""
     if config.SMTP_USER and config.SMTP_PASSWORD:
         try:
             msg = MIMEMultipart("alternative")
@@ -106,11 +140,11 @@ Swasthya Saathi Security Team
 
             if config.SMTP_PORT == 465:
                 context = ssl.create_default_context()
-                with smtplib.SMTP_SSL(config.SMTP_HOST, config.SMTP_PORT, context=context, timeout=12) as server:
+                with smtplib.SMTP_SSL(config.SMTP_HOST, config.SMTP_PORT, context=context, timeout=6) as server:
                     server.login(config.SMTP_USER, config.SMTP_PASSWORD)
                     server.sendmail(config.SMTP_USER, [clean_email], msg.as_string())
             else:
-                with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=12) as server:
+                with smtplib.SMTP(config.SMTP_HOST, config.SMTP_PORT, timeout=6) as server:
                     server.ehlo()
                     context = ssl.create_default_context()
                     server.starttls(context=context)
@@ -121,9 +155,10 @@ Swasthya Saathi Security Team
             logger.info("OTP email successfully dispatched via Gmail SMTP to %s", clean_email)
             return True, "Email sent successfully via Gmail SMTP."
         except Exception as e:
-            logger.warning("SMTP delivery failed for %s (%s). Attempting Resend fallback...", clean_email, e)
+            smtp_err_note = str(e)
+            logger.warning("SMTP delivery failed for %s (%s). Attempting API fallback...", clean_email, e)
 
-    # 2. Option B: Resend API (Fallback or standalone)
+    # 3. Option C: Resend API (Fallback over HTTPS Port 443)
     if config.RESEND_API_KEY:
         try:
             from_addr = "Swasthya Saathi <onboarding@resend.dev>"
@@ -140,7 +175,7 @@ Swasthya Saathi Security Team
                     "html": html_content,
                     "text": text_content
                 },
-                timeout=10.0
+                timeout=8.0
             )
             if res.status_code in (200, 201):
                 logger.info("OTP email successfully sent via Resend to %s", clean_email)
@@ -152,6 +187,8 @@ Swasthya Saathi Security Team
                 except Exception:
                     err_msg = res.text or f"Status {res.status_code}"
                 logger.error("Resend API failed (%s): %s", res.status_code, err_msg)
+                if "only send testing emails to your own email address" in (err_msg or "").lower():
+                    return False, f"Resend Free Tier sandbox limitation: cannot deliver to {clean_email}. (Render Free Tier blocks outbound Gmail SMTP ports 587/465)."
                 return False, f"Resend API: {err_msg}"
         except Exception as e:
             logger.error("Error sending email via Resend API: %s", e)
@@ -159,5 +196,6 @@ Swasthya Saathi Security Team
 
     # If neither succeeded
     logger.warning("No email provider succeeded. Email to %s not dispatched.", clean_email)
-    return False, "Email delivery failed. Please check SMTP or Resend credentials in .env."
-    return False, "Email provider not yet configured. Please configure SMTP or Resend credentials in .env."
+    if smtp_err_note and ("timed out" in smtp_err_note.lower() or "timeout" in smtp_err_note.lower()):
+        return False, "Render Free Tier firewall blocks outbound SMTP ports 587 and 465 (connection timed out). To send to any recipient on Render, please use an HTTPS-based email provider like Brevo or upgrade Render."
+    return False, f"Email delivery failed ({smtp_err_note or 'no email credentials configured'})."
