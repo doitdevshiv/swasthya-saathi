@@ -32,6 +32,8 @@ data/uploads/*
 !data/uploads/.gitkeep
 uploads/*
 !uploads/.gitkeep
+data/audio_cache/*
+!data/audio_cache/.gitkeep
 
 # ---------------- Python & Virtual Environments ----------------
 __pycache__/

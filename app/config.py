@@ -40,6 +40,11 @@ CARTO_API_KEY = os.getenv("CARTO_API_KEY", "")
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
 CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-sonnet-5-5")
 
+# ElevenLabs Neural Voice Pack settings
+ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "")
+ELEVENLABS_DEFAULT_VOICE = os.getenv("ELEVENLABS_DEFAULT_VOICE", "EXAVITQu4vr4xnSDxMaL")  # Sarah
+ELEVENLABS_MODEL = os.getenv("ELEVENLABS_MODEL", "eleven_multilingual_v2")
+
 COOKIE_SECURE = _flag("COOKIE_SECURE")
 TRUST_PROXY = _flag("TRUST_PROXY")
 ADMIN_IP_ALLOWLIST = [

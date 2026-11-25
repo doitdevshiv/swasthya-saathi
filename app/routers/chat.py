@@ -1,11 +1,18 @@
+import hashlib
+import logging
+import re
 from typing import Literal, Optional
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from .. import ai, config, safety, security as sec, services as svc
 from ..db import get_db
+
+logger = logging.getLogger("swasthya_saathi.ai")
 
 router = APIRouter(prefix="/api", tags=["ai"])
 
@@ -97,3 +104,133 @@ def triage(body: TriageIn, request: Request, db: Session = Depends(get_db)):
         v = data.get(k)
         out[k] = [str(x)[:200] for x in v[:6]] if isinstance(v, list) else []
     return out
+
+
+# ---------------- Neural Voice Pack (ElevenLabs TTS) ----------------
+ELEVENLABS_VOICE_PACKS = [
+    {
+        "id": "EXAVITQu4vr4xnSDxMaL",
+        "name": "Dr. Sarah",
+        "title": "👩‍⚕️ Dr. Sarah (Warm & Reassuring - Recommended)",
+        "gender": "female",
+        "default": True
+    },
+    {
+        "id": "nPczCjzI2devNBz1zQrb",
+        "name": "Dr. Brian",
+        "title": "👨‍⚕️ Dr. Brian (Calm & Comforting Physician)",
+        "gender": "male",
+        "default": False
+    },
+    {
+        "id": "Xb7hH8MSUJpSbSDYk0k2",
+        "name": "Alice",
+        "title": "👩‍🏫 Alice (Clear Medical Educator)",
+        "gender": "female",
+        "default": False
+    },
+    {
+        "id": "JBFqnCBsd6RMkjVDRZzb",
+        "name": "Dr. George",
+        "title": "👨‍⚕️ Dr. George (Friendly Senior Consultant)",
+        "gender": "male",
+        "default": False
+    },
+    {
+        "id": "cgSgspJ2msm6clMCkdW9",
+        "name": "Dr. Jessica",
+        "title": "👩‍⚕️ Dr. Jessica (Bright & Empathetic)",
+        "gender": "female",
+        "default": False
+    }
+]
+
+AUDIO_CACHE_DIR = config.BASE / "data" / "audio_cache"
+AUDIO_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+
+class TTSIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    voice_id: Optional[str] = None
+    lang: str = "en"
+
+
+@router.get("/voices")
+def get_voice_packs():
+    """Return available neural voice packs and service status."""
+    return {
+        "elevenlabs_configured": bool(config.ELEVENLABS_API_KEY),
+        "default_voice": config.ELEVENLABS_DEFAULT_VOICE,
+        "model": config.ELEVENLABS_MODEL,
+        "voices": ELEVENLABS_VOICE_PACKS
+    }
+
+
+@router.post("/tts")
+def text_to_speech(body: TTSIn, request: Request):
+    """Generate high-fidelity audio from text using ElevenLabs Multilingual v2 with local file caching."""
+    ip = sec.client_ip(request)
+    sec.limit("tts", ip, 80, 600)
+
+    raw_text = (body.text or "").strip()
+    if not raw_text:
+        raise HTTPException(400, "Text is required")
+
+    # Clean markdown and formatting for smooth spoken speech
+    clean_text = re.sub(r"[*_#`>~|]", "", raw_text)
+    clean_text = re.sub(r"\s*\n+\s*", ". ", clean_text).strip()
+    clean_text = clean_text[:1200]
+
+    if not config.ELEVENLABS_API_KEY:
+        raise HTTPException(503, "Neural voice API is not configured on this server")
+
+    voice_id = (body.voice_id or config.ELEVENLABS_DEFAULT_VOICE).strip()
+    if voice_id.startswith("eleven:"):
+        voice_id = voice_id.replace("eleven:", "", 1)
+
+    # Valid voice id check
+    allowed_ids = {v["id"] for v in ELEVENLABS_VOICE_PACKS}
+    if voice_id not in allowed_ids:
+        voice_id = config.ELEVENLABS_DEFAULT_VOICE
+
+    # Check local cache
+    cache_key = hashlib.sha256(f"{voice_id}:{config.ELEVENLABS_MODEL}:{clean_text}".encode("utf-8")).hexdigest()
+    cache_file = AUDIO_CACHE_DIR / f"{cache_key}.mp3"
+
+    if cache_file.exists():
+        try:
+            return Response(content=cache_file.read_bytes(), media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
+        except Exception:
+            pass
+
+    # Call ElevenLabs API
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}"
+    headers = {
+        "xi-api-key": config.ELEVENLABS_API_KEY,
+        "Content-Type": "application/json",
+        "Accept": "audio/mpeg"
+    }
+    payload = {
+        "text": clean_text,
+        "model_id": config.ELEVENLABS_MODEL,
+        "voice_settings": {
+            "stability": 0.5,
+            "similarity_boost": 0.75
+        }
+    }
+
+    try:
+        res = httpx.post(url, headers=headers, json=payload, timeout=18.0)
+        if res.status_code == 200:
+            audio_data = res.content
+            try:
+                cache_file.write_bytes(audio_data)
+            except Exception as e:
+                logger.warning("Could not write audio cache: %s", e)
+            return Response(content=audio_data, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
+        else:
+            logger.warning("ElevenLabs error (%s): %s", res.status_code, res.text)
+            raise HTTPException(502, f"ElevenLabs TTS service returned status {res.status_code}")
+    except httpx.RequestError as e:
+        logger.error("ElevenLabs network error: %s", e)
+        raise HTTPException(504, f"ElevenLabs connection timed out: {e}")
