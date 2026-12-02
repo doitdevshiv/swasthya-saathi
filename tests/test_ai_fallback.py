@@ -22,6 +22,8 @@ def test_gemini_fallback_on_timeout_429_503(monkeypatch):
     monkeypatch.setattr(config, "GEMINI_API_KEY", "test-key")
     monkeypatch.setattr(config, "GEMINI_MODEL", "gemini-flash-lite-latest")
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "")
+    monkeypatch.setattr(config, "GROQ_API_KEY", "")
+    monkeypatch.setattr(config, "OPENAI_API_KEY", "")
 
     calls = []
 
@@ -63,6 +65,8 @@ def test_gemini_fallback_on_timeout_429_503(monkeypatch):
 def test_gemini_falls_back_to_claude(monkeypatch):
     monkeypatch.setattr(config, "GEMINI_API_KEY", "test-key")
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "sk-ant-test")
+    monkeypatch.setattr(config, "GROQ_API_KEY", "")
+    monkeypatch.setattr(config, "OPENAI_API_KEY", "")
     monkeypatch.setattr(ai, "_ask_gemini", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("all busy")))
     monkeypatch.setattr(ai, "_ask_claude", lambda *a, **k: "Claude reply")
 

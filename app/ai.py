@@ -26,6 +26,12 @@ CLAUDE_FALLBACK_MODELS = [
     "claude-3-5-haiku-latest",
 ]
 
+GROQ_FALLBACK_MODELS = [
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+    "qwen/qwen3.8-27b",
+]
+
 _RETRYABLE_GEMINI_STATUSES = {404, 429, 500, 502, 503, 504}
 
 
@@ -188,7 +194,7 @@ def _ask_gemini(api_key: str, system: str, messages: list, max_tokens: int = 500
     raise AIError(last_reason, f"Gemini API error: {last_err}")
 
 
-def _ask_openai_compat(base_url: str, api_key: str, model: str, system: str, messages: list, max_tokens: int = 500) -> str:
+def _ask_openai_compat(base_url: str, api_key: str, model: str, system: str, messages: list, max_tokens: int = 500, fallback_models: Optional[list] = None) -> str:
     import httpx
 
     msgs = []
@@ -197,27 +203,45 @@ def _ask_openai_compat(base_url: str, api_key: str, model: str, system: str, mes
     for msg in messages:
         msgs.append({"role": msg.get("role", "user"), "content": msg.get("content", "")})
 
+    models_to_try = [model] + [m for m in (fallback_models or []) if m != model]
     url = f"{base_url.rstrip('/')}/chat/completions"
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    payload = {"model": model, "messages": msgs, "max_tokens": max_tokens}
-    try:
-        with httpx.Client(timeout=httpx.Timeout(15.0, connect=5.0)) as client:
-            resp = client.post(url, headers=headers, json=payload)
-        if resp.status_code == 200:
-            choices = resp.json().get("choices") or []
-            if choices:
-                return (choices[0].get("message", {}).get("content") or "").strip()
-            return ""
-        reason = _classify_status(resp.status_code, resp.text)
-        err = f"{model} HTTP {resp.status_code}: {resp.text[:200]}"
-        _record_error(reason, err)
-        raise AIError(reason, err)
-    except AIError:
-        raise
-    except (httpx.TimeoutException, httpx.TransportError) as e:
-        err = f"{model} {type(e).__name__}: {e}"
-        _record_error("timeout", err)
-        raise AIError("timeout", err) from e
+
+    last_reason = "model_error"
+    last_err = "no response"
+    with httpx.Client(timeout=httpx.Timeout(12.0, connect=5.0)) as client:
+        for mdl in models_to_try:
+            payload = {"model": mdl, "messages": msgs, "max_tokens": max(max_tokens, 800)}
+            try:
+                resp = client.post(url, headers=headers, json=payload)
+                if resp.status_code == 200:
+                    choices = resp.json().get("choices") or []
+                    if choices:
+                        text = (choices[0].get("message", {}).get("content") or "").strip()
+                        if text:
+                            return text
+                    last_reason = "model_error"
+                    last_err = f"{mdl} returned empty content"
+                    continue
+                last_reason = _classify_status(resp.status_code, resp.text)
+                last_err = f"{mdl} HTTP {resp.status_code}: {resp.text[:200]}"
+                if last_reason == "invalid_key":
+                    _record_error(last_reason, last_err)
+                    raise AIError(last_reason, last_err)
+                if resp.status_code in _RETRYABLE_GEMINI_STATUSES:
+                    logger.warning("OpenAI-compat fallback triggered (%s)", last_err)
+                    continue
+                _record_error(last_reason, last_err)
+                raise AIError(last_reason, last_err)
+            except AIError:
+                raise
+            except (httpx.TimeoutException, httpx.TransportError) as e:
+                last_reason = "timeout"
+                last_err = f"{mdl} {type(e).__name__}: {e}"
+                continue
+
+    _record_error(last_reason, last_err)
+    raise AIError(last_reason, last_err)
 
 
 def _ask_claude(system: str, messages: list, max_tokens: int = 500) -> str:
@@ -254,7 +278,7 @@ def ask(system: str, messages: list, max_tokens: int = 500) -> str:
         providers.append(lambda: _ask_gemini(gkey, system, messages, max_tokens))
     if config.GROQ_API_KEY:
         providers.append(lambda: _ask_openai_compat(
-            "https://api.groq.com/openai/v1", config.GROQ_API_KEY, config.GROQ_MODEL, system, messages, max_tokens
+            "https://api.groq.com/openai/v1", config.GROQ_API_KEY, config.GROQ_MODEL, system, messages, max_tokens, GROQ_FALLBACK_MODELS
         ))
     if config.OPENAI_API_KEY:
         providers.append(lambda: _ask_openai_compat(

@@ -46,7 +46,7 @@ CLAUDE_MODEL = _env("CLAUDE_MODEL", "claude-sonnet-4-5") or "claude-sonnet-4-5"
 
 # Groq / OpenAI-compatible fallback (works in all Render regions including EU)
 GROQ_API_KEY = _env("GROQ_API_KEY")
-GROQ_MODEL = _env("GROQ_MODEL", "llama-3.3-70b-versatile") or "llama-3.3-70b-versatile"
+GROQ_MODEL = _env("GROQ_MODEL", "openai/gpt-oss-120b") or "openai/gpt-oss-120b"
 OPENAI_API_KEY = _env("OPENAI_API_KEY")
 OPENAI_BASE_URL = (_env("OPENAI_BASE_URL", "https://api.openai.com/v1") or "https://api.openai.com/v1").rstrip("/")
 OPENAI_MODEL = _env("OPENAI_MODEL", "gpt-4o-mini") or "gpt-4o-mini"
