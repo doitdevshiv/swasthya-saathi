@@ -65,7 +65,7 @@ def _claude_key() -> str:
 
 
 def available() -> bool:
-    return bool(_gemini_key() or _claude_key())
+    return bool(_gemini_key() or config.GROQ_API_KEY or config.OPENAI_API_KEY or _claude_key())
 
 
 def _get_claude():
@@ -89,6 +89,8 @@ def _extract_gemini_text(data: dict) -> tuple[str, str]:
 
 def _classify_status(status_code: int, body_text: str) -> str:
     low = (body_text or "").lower()
+    if "location is not supported" in low or "failed_precondition" in low:
+        return "unsupported_location"
     if status_code in (401, 403) or (status_code == 400 and ("api key" in low or "api_key" in low or "expired" in low or "invalid" in low)):
         return "invalid_key"
     if status_code == 429:
@@ -155,7 +157,7 @@ def _ask_gemini(api_key: str, system: str, messages: list, max_tokens: int = 500
                     reason = _classify_status(resp.status_code, resp.text)
                     last_reason = reason
                     last_err = f"{model} HTTP {resp.status_code}: {resp.text[:200]}"
-                    if reason == "invalid_key":
+                    if reason in ("invalid_key", "unsupported_location"):
                         _record_error(reason, last_err)
                         raise AIError(reason, last_err)
                     if resp.status_code in _RETRYABLE_GEMINI_STATUSES:
@@ -186,6 +188,38 @@ def _ask_gemini(api_key: str, system: str, messages: list, max_tokens: int = 500
     raise AIError(last_reason, f"Gemini API error: {last_err}")
 
 
+def _ask_openai_compat(base_url: str, api_key: str, model: str, system: str, messages: list, max_tokens: int = 500) -> str:
+    import httpx
+
+    msgs = []
+    if system:
+        msgs.append({"role": "system", "content": system})
+    for msg in messages:
+        msgs.append({"role": msg.get("role", "user"), "content": msg.get("content", "")})
+
+    url = f"{base_url.rstrip('/')}/chat/completions"
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    payload = {"model": model, "messages": msgs, "max_tokens": max_tokens}
+    try:
+        with httpx.Client(timeout=httpx.Timeout(15.0, connect=5.0)) as client:
+            resp = client.post(url, headers=headers, json=payload)
+        if resp.status_code == 200:
+            choices = resp.json().get("choices") or []
+            if choices:
+                return (choices[0].get("message", {}).get("content") or "").strip()
+            return ""
+        reason = _classify_status(resp.status_code, resp.text)
+        err = f"{model} HTTP {resp.status_code}: {resp.text[:200]}"
+        _record_error(reason, err)
+        raise AIError(reason, err)
+    except AIError:
+        raise
+    except (httpx.TimeoutException, httpx.TransportError) as e:
+        err = f"{model} {type(e).__name__}: {e}"
+        _record_error("timeout", err)
+        raise AIError("timeout", err) from e
+
+
 def _ask_claude(system: str, messages: list, max_tokens: int = 500) -> str:
     primary = config.CLAUDE_MODEL or "claude-sonnet-4-5"
     models = [primary] + [m for m in CLAUDE_FALLBACK_MODELS if m != primary]
@@ -212,25 +246,36 @@ def _ask_claude(system: str, messages: list, max_tokens: int = 500) -> str:
 
 
 def ask(system: str, messages: list, max_tokens: int = 500) -> str:
-    """Send conversation to Google Gemini (with Claude fallback) and return reply text."""
+    """Send conversation to Google Gemini, with Groq / OpenAI-compatible / Claude fallback."""
     global _last_error
+    providers = []
     gkey = _gemini_key()
-    ckey = _claude_key()
     if gkey:
+        providers.append(lambda: _ask_gemini(gkey, system, messages, max_tokens))
+    if config.GROQ_API_KEY:
+        providers.append(lambda: _ask_openai_compat(
+            "https://api.groq.com/openai/v1", config.GROQ_API_KEY, config.GROQ_MODEL, system, messages, max_tokens
+        ))
+    if config.OPENAI_API_KEY:
+        providers.append(lambda: _ask_openai_compat(
+            config.OPENAI_BASE_URL, config.OPENAI_API_KEY, config.OPENAI_MODEL, system, messages, max_tokens
+        ))
+    if _claude_key():
+        providers.append(lambda: _ask_claude(system, messages, max_tokens))
+
+    if not providers:
+        raise AIError("not_configured", "No AI API key configured")
+
+    last_exc = None
+    for fn in providers:
         try:
-            res = _ask_gemini(gkey, system, messages, max_tokens)
+            res = fn()
             _last_error = None
             return res
         except Exception as e:
-            if ckey:
-                logger.warning("Gemini failed (%s), falling back to Claude", e)
-                res = _ask_claude(system, messages, max_tokens)
-                _last_error = None
-                return res
-            raise
-    res = _ask_claude(system, messages, max_tokens)
-    _last_error = None
-    return res
+            last_exc = e
+            logger.warning("AI provider failed (%s), trying next if available", e)
+    raise last_exc
 
 
 def normalize(messages: list) -> list:

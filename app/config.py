@@ -44,6 +44,13 @@ CARTO_API_KEY = _env("CARTO_API_KEY")
 ANTHROPIC_API_KEY = _env("ANTHROPIC_API_KEY")
 CLAUDE_MODEL = _env("CLAUDE_MODEL", "claude-sonnet-4-5") or "claude-sonnet-4-5"
 
+# Groq / OpenAI-compatible fallback (works in all Render regions including EU)
+GROQ_API_KEY = _env("GROQ_API_KEY")
+GROQ_MODEL = _env("GROQ_MODEL", "llama-3.3-70b-versatile") or "llama-3.3-70b-versatile"
+OPENAI_API_KEY = _env("OPENAI_API_KEY")
+OPENAI_BASE_URL = (_env("OPENAI_BASE_URL", "https://api.openai.com/v1") or "https://api.openai.com/v1").rstrip("/")
+OPENAI_MODEL = _env("OPENAI_MODEL", "gpt-4o-mini") or "gpt-4o-mini"
+
 # ElevenLabs Neural Voice Pack settings
 ELEVENLABS_API_KEY = _env("ELEVENLABS_API_KEY")
 ELEVENLABS_DEFAULT_VOICE = _env("ELEVENLABS_DEFAULT_VOICE", "EXAVITQu4vr4xnSDxMaL") or "EXAVITQu4vr4xnSDxMaL"  # Sarah

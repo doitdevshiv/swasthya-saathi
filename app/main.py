@@ -68,12 +68,14 @@ def db_status_check(probe_ai: bool = False, db: Session = Depends(get_db)):
     target = "sqlite (local file)" if is_sqlite else (config.DATABASE_URL.split("@")[-1] if "@" in config.DATABASE_URL else "postgresql")
     user_count = db.scalar(select(func.count(models.User.id)))
     admin_count = db.scalar(select(func.count(models.User.id)).where(models.User.role == "admin"))
-    relevant_env_keys = [k for k in os.environ.keys() if any(w in k.upper() for w in ["DATA", "URL", "DB", "POSTGRES", "SUPA", "PROXY", "COOKIE", "SMTP", "RESEND", "BREVO", "GOOGLE", "ELEVEN", "GEMINI", "ANTHROPIC"])]
+    relevant_env_keys = [k for k in os.environ.keys() if any(w in k.upper() for w in ["DATA", "URL", "DB", "POSTGRES", "SUPA", "PROXY", "COOKIE", "SMTP", "RESEND", "BREVO", "GOOGLE", "ELEVEN", "GEMINI", "ANTHROPIC", "GROQ", "OPENAI"])]
     smtp_ok = bool(config.SMTP_USER and config.SMTP_PASSWORD)
     ai_info = {
         "available": ai.available(),
         "gemini_configured": bool(config.GEMINI_API_KEY),
         "gemini_model": config.GEMINI_MODEL,
+        "groq_configured": bool(config.GROQ_API_KEY),
+        "openai_configured": bool(config.OPENAI_API_KEY),
         "anthropic_configured": bool(config.ANTHROPIC_API_KEY),
         "last_error": ai.last_error(),
     }

@@ -29,6 +29,8 @@ class ChatIn(BaseModel):
 
 def _ai_http_error(exc: Exception) -> HTTPException:
     if isinstance(exc, ai.AIError):
+        if exc.reason == "unsupported_location":
+            return HTTPException(502, "Gemini is blocked from this server's region. Recreate the Render service in Oregon (US West) or add a GROQ_API_KEY in Environment.")
         if exc.reason == "invalid_key":
             return HTTPException(502, "AI API key is invalid or blocked. Please check GEMINI_API_KEY in server settings.")
         if exc.reason == "quota_exceeded":

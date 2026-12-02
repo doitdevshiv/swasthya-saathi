@@ -84,6 +84,8 @@ def test_chat_reports_invalid_api_key_clearly(client, monkeypatch):
 def test_gemini_safety_finish_reason_returns_safe_message(monkeypatch):
     monkeypatch.setattr(config, "GEMINI_API_KEY", "test-key")
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "")
+    monkeypatch.setattr(config, "GROQ_API_KEY", "")
+    monkeypatch.setattr(config, "OPENAI_API_KEY", "")
 
     class FakeClient:
         def __init__(self, *a, **k):
@@ -101,4 +103,49 @@ def test_gemini_safety_finish_reason_returns_safe_message(monkeypatch):
     monkeypatch.setattr(httpx, "Client", FakeClient)
     reply = ai.ask("sys", [{"role": "user", "content": "test"}])
     assert "108" in reply
+
+
+def test_gemini_unsupported_location_fails_fast_and_falls_back_to_groq(monkeypatch):
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "")
+    monkeypatch.setattr(config, "GROQ_API_KEY", "gsk_test_123")
+    monkeypatch.setattr(config, "GROQ_MODEL", "llama-3.3-70b-versatile")
+    monkeypatch.setattr(config, "OPENAI_API_KEY", "")
+
+    calls = []
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            calls.append(url)
+            if "generativelanguage.googleapis.com" in url:
+                return _FakeResp(400, text='{"error":{"code":400,"message":"User location is not supported for the API use.","status":"FAILED_PRECONDITION"}}')
+            return _FakeResp(200, {"choices": [{"message": {"content": "Drink clean water and rest."}}]})
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    reply = ai.ask("sys", [{"role": "user", "content": "I have fever"}])
+    assert reply == "Drink clean water and rest."
+    # Gemini must fail fast in 1 request on FAILED_PRECONDITION rather than retrying 8 times
+    assert len(calls) == 2
+
+
+def test_chat_reports_unsupported_location_clearly(client, monkeypatch):
+    monkeypatch.setattr(ai, "available", lambda: True)
+
+    def fail(*a, **k):
+        raise ai.AIError("unsupported_location", "User location is not supported for the API use.")
+
+    monkeypatch.setattr(ai, "ask", fail)
+    r = client.post("/api/chat", json={"messages": [{"role": "user", "content": "I have fever"}], "lang": "en"})
+    assert r.status_code == 502
+    assert "region" in r.json()["detail"].lower()
+
 
