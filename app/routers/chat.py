@@ -47,6 +47,7 @@ def chat(body: ChatIn, request: Request, db: Session = Depends(get_db)):
         msgs = ai.normalize([x.model_dump() for x in body.messages])
         reply = ai.ask(safety.system_prompt(lang), msgs)
     except Exception:
+        logger.exception("AI chat failed")
         raise HTTPException(502, "The assistant is busy. Please try again.")
     return {"reply": reply or safety.NO_AI_MSG[lang], "emergency": emergency, "emergency_text": banner, "ai": True}
 
@@ -91,6 +92,7 @@ def triage(body: TriageIn, request: Request, db: Session = Depends(get_db)):
     try:
         data = ai.parse_json(ai.ask("You output only valid JSON.", [{"role": "user", "content": prompt}], 700))
     except Exception:
+        logger.exception("AI triage failed")
         raise HTTPException(502, "The assistant is busy. Please try again.")
     if not isinstance(data, dict):
         raise HTTPException(502, "Could not read the answer. Please try again.")

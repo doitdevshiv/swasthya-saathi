@@ -68,7 +68,7 @@ def db_status_check(db: Session = Depends(get_db)):
     target = "sqlite (local file)" if is_sqlite else (config.DATABASE_URL.split("@")[-1] if "@" in config.DATABASE_URL else "postgresql")
     user_count = db.scalar(select(func.count(models.User.id)))
     admin_count = db.scalar(select(func.count(models.User.id)).where(models.User.role == "admin"))
-    relevant_env_keys = [k for k in os.environ.keys() if any(w in k.upper() for w in ["DATA", "URL", "DB", "POSTGRES", "SUPA", "PROXY", "COOKIE", "SMTP", "RESEND", "BREVO", "GOOGLE", "ELEVEN"])]
+    relevant_env_keys = [k for k in os.environ.keys() if any(w in k.upper() for w in ["DATA", "URL", "DB", "POSTGRES", "SUPA", "PROXY", "COOKIE", "SMTP", "RESEND", "BREVO", "GOOGLE", "ELEVEN", "GEMINI", "ANTHROPIC"])]
     smtp_ok = bool(config.SMTP_USER and config.SMTP_PASSWORD)
     return {
         "status": "online",
@@ -76,6 +76,12 @@ def db_status_check(db: Session = Depends(get_db)):
         "database_target": target,
         "users_in_database": user_count,
         "admins_in_database": admin_count,
+        "ai": {
+            "available": bool(config.GEMINI_API_KEY or config.ANTHROPIC_API_KEY),
+            "gemini_configured": bool(config.GEMINI_API_KEY),
+            "gemini_model": config.GEMINI_MODEL,
+            "anthropic_configured": bool(config.ANTHROPIC_API_KEY),
+        },
         "voice": {
             "elevenlabs_configured": bool(config.ELEVENLABS_API_KEY),
             "model": config.ELEVENLABS_MODEL,

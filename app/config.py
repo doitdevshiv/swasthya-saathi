@@ -26,24 +26,28 @@ elif _raw_db_url.startswith("postgres://"):
 else:
     DATABASE_URL = _raw_db_url
 
+def _env(name: str, default: str = "") -> str:
+    return os.getenv(name, default).strip().strip("'\"")
+
+
 # Google OAuth settings
-GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
+GOOGLE_CLIENT_ID = _env("GOOGLE_CLIENT_ID")
 
 # Gemini API settings
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-flash-lite-latest")
+GEMINI_API_KEY = _env("GEMINI_API_KEY")
+GEMINI_MODEL = _env("GEMINI_MODEL", "gemini-flash-lite-latest") or "gemini-flash-lite-latest"
 
 # CARTO Map settings
-CARTO_API_KEY = os.getenv("CARTO_API_KEY", "")
+CARTO_API_KEY = _env("CARTO_API_KEY")
 
 # Anthropic Claude (alternative / fallback)
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
-CLAUDE_MODEL = os.getenv("CLAUDE_MODEL", "claude-sonnet-5-5")
+ANTHROPIC_API_KEY = _env("ANTHROPIC_API_KEY")
+CLAUDE_MODEL = _env("CLAUDE_MODEL", "claude-sonnet-5-5") or "claude-sonnet-5-5"
 
 # ElevenLabs Neural Voice Pack settings
-ELEVENLABS_API_KEY = os.getenv("ELEVENLABS_API_KEY", "")
-ELEVENLABS_DEFAULT_VOICE = os.getenv("ELEVENLABS_DEFAULT_VOICE", "EXAVITQu4vr4xnSDxMaL")  # Sarah
-ELEVENLABS_MODEL = os.getenv("ELEVENLABS_MODEL", "eleven_multilingual_v2")
+ELEVENLABS_API_KEY = _env("ELEVENLABS_API_KEY")
+ELEVENLABS_DEFAULT_VOICE = _env("ELEVENLABS_DEFAULT_VOICE", "EXAVITQu4vr4xnSDxMaL") or "EXAVITQu4vr4xnSDxMaL"  # Sarah
+ELEVENLABS_MODEL = _env("ELEVENLABS_MODEL", "eleven_multilingual_v2") or "eleven_multilingual_v2"
 
 COOKIE_SECURE = _flag("COOKIE_SECURE")
 TRUST_PROXY = _flag("TRUST_PROXY")
