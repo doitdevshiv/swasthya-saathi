@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import config, models  # noqa: F401  (models must be imported so the tables are known)
+from . import ai, config, models  # noqa: F401  (models must be imported so the tables are known)
 from . import security as sec
 from .db import Base, engine, get_db
 from .routers import admin, auth, chat, consult, content, doctors, hospitals
@@ -62,7 +62,7 @@ for r in (auth.router, chat.router, hospitals.router, doctors.router, consult.ro
 
 
 @app.get("/api/db-status")
-def db_status_check(db: Session = Depends(get_db)):
+def db_status_check(probe_ai: bool = False, db: Session = Depends(get_db)):
     import os
     is_sqlite = config.DATABASE_URL.startswith("sqlite")
     target = "sqlite (local file)" if is_sqlite else (config.DATABASE_URL.split("@")[-1] if "@" in config.DATABASE_URL else "postgresql")
@@ -70,18 +70,26 @@ def db_status_check(db: Session = Depends(get_db)):
     admin_count = db.scalar(select(func.count(models.User.id)).where(models.User.role == "admin"))
     relevant_env_keys = [k for k in os.environ.keys() if any(w in k.upper() for w in ["DATA", "URL", "DB", "POSTGRES", "SUPA", "PROXY", "COOKIE", "SMTP", "RESEND", "BREVO", "GOOGLE", "ELEVEN", "GEMINI", "ANTHROPIC"])]
     smtp_ok = bool(config.SMTP_USER and config.SMTP_PASSWORD)
+    ai_info = {
+        "available": ai.available(),
+        "gemini_configured": bool(config.GEMINI_API_KEY),
+        "gemini_model": config.GEMINI_MODEL,
+        "anthropic_configured": bool(config.ANTHROPIC_API_KEY),
+        "last_error": ai.last_error(),
+    }
+    if probe_ai and ai.available():
+        try:
+            ai.ask("Reply with OK.", [{"role": "user", "content": "OK"}], 20)
+            ai_info["probe"] = "ok"
+        except Exception as e:
+            ai_info["probe"] = f"failed: {getattr(e, 'reason', type(e).__name__)} - {str(e)[:200]}"
     return {
         "status": "online",
         "database_type": "sqlite" if is_sqlite else "postgresql",
         "database_target": target,
         "users_in_database": user_count,
         "admins_in_database": admin_count,
-        "ai": {
-            "available": bool(config.GEMINI_API_KEY or config.ANTHROPIC_API_KEY),
-            "gemini_configured": bool(config.GEMINI_API_KEY),
-            "gemini_model": config.GEMINI_MODEL,
-            "anthropic_configured": bool(config.ANTHROPIC_API_KEY),
-        },
+        "ai": ai_info,
         "voice": {
             "elevenlabs_configured": bool(config.ELEVENLABS_API_KEY),
             "model": config.ELEVENLABS_MODEL,

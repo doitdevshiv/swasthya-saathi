@@ -67,3 +67,38 @@ def test_gemini_falls_back_to_claude(monkeypatch):
     monkeypatch.setattr(ai, "_ask_claude", lambda *a, **k: "Claude reply")
 
     assert ai.ask("sys", [{"role": "user", "content": "hi"}]) == "Claude reply"
+
+
+def test_chat_reports_invalid_api_key_clearly(client, monkeypatch):
+    monkeypatch.setattr(ai, "available", lambda: True)
+
+    def fail(*a, **k):
+        raise ai.AIError("invalid_key", "HTTP 400 API key not valid")
+
+    monkeypatch.setattr(ai, "ask", fail)
+    r = client.post("/api/chat", json={"messages": [{"role": "user", "content": "I have fever"}], "lang": "en"})
+    assert r.status_code == 502
+    assert "API key" in r.json()["detail"]
+
+
+def test_gemini_safety_finish_reason_returns_safe_message(monkeypatch):
+    monkeypatch.setattr(config, "GEMINI_API_KEY", "test-key")
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "")
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            return _FakeResp(200, {"candidates": [{"finishReason": "SAFETY"}]})
+
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    reply = ai.ask("sys", [{"role": "user", "content": "test"}])
+    assert "108" in reply
+

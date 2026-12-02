@@ -9,6 +9,7 @@ from . import config
 logger = logging.getLogger("swasthya_saathi.ai")
 
 _claude_client = None
+_last_error: Optional[dict] = None
 
 GEMINI_FALLBACK_MODELS = [
     "gemini-flash-lite-latest",
@@ -19,7 +20,31 @@ GEMINI_FALLBACK_MODELS = [
     "gemini-3-flash-preview",
 ]
 
+CLAUDE_FALLBACK_MODELS = [
+    "claude-sonnet-4-5",
+    "claude-3-5-sonnet-latest",
+    "claude-3-5-haiku-latest",
+]
+
 _RETRYABLE_GEMINI_STATUSES = {404, 429, 500, 502, 503, 504}
+
+
+class AIError(RuntimeError):
+    def __init__(self, reason: str, message: str):
+        super().__init__(message)
+        self.reason = reason
+        self.detail = message
+
+
+def last_error() -> Optional[dict]:
+    return _last_error
+
+
+def _record_error(reason: str, detail: str) -> None:
+    global _last_error
+    # Never store raw key strings
+    clean = re.sub(r"(AIza|AQ\.|sk-)[A-Za-z0-9._-]+", "***", str(detail))[:300]
+    _last_error = {"reason": reason, "detail": clean, "ts": int(time.time())}
 
 
 def _gemini_key() -> str:
@@ -47,16 +72,30 @@ def _get_claude():
     global _claude_client
     if _claude_client is None:
         import anthropic
-        _claude_client = anthropic.Anthropic(api_key=_claude_key(), timeout=30.0, max_retries=1)
+        _claude_client = anthropic.Anthropic(api_key=_claude_key(), timeout=20.0, max_retries=1)
     return _claude_client
 
 
-def _extract_gemini_text(data: dict) -> str:
+def _extract_gemini_text(data: dict) -> tuple[str, str]:
     candidates = data.get("candidates") or []
     if not candidates:
-        return ""
-    parts = candidates[0].get("content", {}).get("parts") or []
-    return "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+        return "", ""
+    cand = candidates[0]
+    finish = cand.get("finishReason") or ""
+    parts = cand.get("content", {}).get("parts") or []
+    text = "".join(p.get("text", "") for p in parts if not p.get("thought")).strip()
+    return text, finish
+
+
+def _classify_status(status_code: int, body_text: str) -> str:
+    low = (body_text or "").lower()
+    if status_code in (401, 403) or (status_code == 400 and ("api key" in low or "api_key" in low or "expired" in low or "invalid" in low)):
+        return "invalid_key"
+    if status_code == 429:
+        return "quota_exceeded"
+    if status_code in (500, 502, 503, 504):
+        return "high_demand"
+    return "model_error"
 
 
 def _ask_gemini(api_key: str, system: str, messages: list, max_tokens: int = 500) -> str:
@@ -90,64 +129,108 @@ def _ask_gemini(api_key: str, system: str, messages: list, max_tokens: int = 500
         "x-goog-api-key": api_key,
     }
 
-    last_error = None
-    with httpx.Client(timeout=httpx.Timeout(10.0, connect=5.0)) as client:
+    last_reason = "high_demand"
+    last_err = "no response"
+    deadline = time.monotonic() + 22.0
+    with httpx.Client(timeout=httpx.Timeout(8.0, connect=4.0)) as client:
         for round_idx in range(2):
             batch = models_to_try if round_idx == 0 else models_to_try[:2]
             for model in batch:
+                if time.monotonic() >= deadline:
+                    last_reason = "timeout"
+                    break
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
                 try:
                     resp = client.post(url, headers=headers, json=payload)
                     if resp.status_code == 200:
-                        text = _extract_gemini_text(resp.json())
+                        text, finish = _extract_gemini_text(resp.json())
                         if text:
                             return text
-                        last_error = f"{model} returned empty candidate"
+                        if finish in ("SAFETY", "RECITATION", "PROHIBITED_CONTENT", "SPII"):
+                            return "I cannot answer that safely here. Please consult a doctor or call 108 or 112 if this is an emergency."
+                        last_reason = "model_error"
+                        last_err = f"{model} returned empty candidate ({finish or 'empty'})"
                         logger.warning("Gemini model %s returned empty text, trying next", model)
                         continue
+                    reason = _classify_status(resp.status_code, resp.text)
+                    last_reason = reason
+                    last_err = f"{model} HTTP {resp.status_code}: {resp.text[:200]}"
+                    if reason == "invalid_key":
+                        _record_error(reason, last_err)
+                        raise AIError(reason, last_err)
                     if resp.status_code in _RETRYABLE_GEMINI_STATUSES:
-                        last_error = f"{model} HTTP {resp.status_code}: {resp.text[:200]}"
-                        logger.warning("Gemini fallback triggered (%s)", last_error)
+                        logger.warning("Gemini fallback triggered (%s)", last_err)
                         continue
-                    resp.raise_for_status()
+                    _record_error(reason, last_err)
+                    raise AIError(reason, last_err)
+                except AIError:
+                    raise
                 except (httpx.TimeoutException, httpx.TransportError) as e:
-                    last_error = f"{model} {type(e).__name__}: {e}"
+                    last_reason = "timeout"
+                    last_err = f"{model} {type(e).__name__}: {e}"
                     logger.warning("Gemini network/timeout on %s: %s", model, e)
                     continue
                 except httpx.HTTPStatusError as e:
-                    last_error = f"{model} HTTP {e.response.status_code}"
+                    last_reason = _classify_status(e.response.status_code, e.response.text)
+                    last_err = f"{model} HTTP {e.response.status_code}"
                     if e.response.status_code in _RETRYABLE_GEMINI_STATUSES:
                         continue
-                    raise
+                    _record_error(last_reason, last_err)
+                    raise AIError(last_reason, last_err)
+            if time.monotonic() >= deadline:
+                break
             if round_idx == 0:
-                time.sleep(0.4)
+                time.sleep(0.3)
 
-    raise RuntimeError(f"Gemini API error: {last_error or 'no response'}")
+    _record_error(last_reason, last_err)
+    raise AIError(last_reason, f"Gemini API error: {last_err}")
 
 
 def _ask_claude(system: str, messages: list, max_tokens: int = 500) -> str:
-    resp = _get_claude().messages.create(
-        model=config.CLAUDE_MODEL,
-        max_tokens=max_tokens,
-        system=system,
-        messages=messages
-    )
-    return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
+    primary = config.CLAUDE_MODEL or "claude-sonnet-4-5"
+    models = [primary] + [m for m in CLAUDE_FALLBACK_MODELS if m != primary]
+    last_err = None
+    for model in models:
+        try:
+            resp = _get_claude().messages.create(
+                model=model,
+                max_tokens=max_tokens,
+                system=system,
+                messages=messages
+            )
+            return "".join(b.text for b in resp.content if getattr(b, "type", "") == "text").strip()
+        except Exception as e:
+            last_err = e
+            msg = str(e).lower()
+            if "404" in msg or "not_found" in msg:
+                continue
+            reason = "invalid_key" if ("401" in msg or "403" in msg or "authentication" in msg) else ("quota_exceeded" if "429" in msg else "model_error")
+            _record_error(reason, str(e))
+            raise AIError(reason, f"Claude API error: {e}") from e
+    _record_error("model_error", str(last_err))
+    raise AIError("model_error", f"Claude API error: {last_err}")
 
 
 def ask(system: str, messages: list, max_tokens: int = 500) -> str:
     """Send conversation to Google Gemini (with Claude fallback) and return reply text."""
+    global _last_error
     gkey = _gemini_key()
     ckey = _claude_key()
     if gkey:
         try:
-            return _ask_gemini(gkey, system, messages, max_tokens)
+            res = _ask_gemini(gkey, system, messages, max_tokens)
+            _last_error = None
+            return res
         except Exception as e:
             if ckey:
                 logger.warning("Gemini failed (%s), falling back to Claude", e)
-                return _ask_claude(system, messages, max_tokens)
+                res = _ask_claude(system, messages, max_tokens)
+                _last_error = None
+                return res
             raise
-    return _ask_claude(system, messages, max_tokens)
+    res = _ask_claude(system, messages, max_tokens)
+    _last_error = None
+    return res
 
 
 def normalize(messages: list) -> list:

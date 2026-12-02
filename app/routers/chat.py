@@ -27,6 +27,15 @@ class ChatIn(BaseModel):
     lang: str = "en"
 
 
+def _ai_http_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, ai.AIError):
+        if exc.reason == "invalid_key":
+            return HTTPException(502, "AI API key is invalid or blocked. Please check GEMINI_API_KEY in server settings.")
+        if exc.reason == "quota_exceeded":
+            return HTTPException(502, "The AI quota limit was reached on the server key. Please try again shortly.")
+    return HTTPException(502, "The assistant is busy. Please try again.")
+
+
 @router.post("/chat")
 def chat(body: ChatIn, request: Request, db: Session = Depends(get_db)):
     ip = sec.client_ip(request)
@@ -46,9 +55,9 @@ def chat(body: ChatIn, request: Request, db: Session = Depends(get_db)):
     try:
         msgs = ai.normalize([x.model_dump() for x in body.messages])
         reply = ai.ask(safety.system_prompt(lang), msgs)
-    except Exception:
+    except Exception as exc:
         logger.exception("AI chat failed")
-        raise HTTPException(502, "The assistant is busy. Please try again.")
+        raise _ai_http_error(exc)
     return {"reply": reply or safety.NO_AI_MSG[lang], "emergency": emergency, "emergency_text": banner, "ai": True}
 
 
@@ -91,9 +100,9 @@ def triage(body: TriageIn, request: Request, db: Session = Depends(get_db)):
     )
     try:
         data = ai.parse_json(ai.ask("You output only valid JSON.", [{"role": "user", "content": prompt}], 700))
-    except Exception:
+    except Exception as exc:
         logger.exception("AI triage failed")
-        raise HTTPException(502, "The assistant is busy. Please try again.")
+        raise _ai_http_error(exc)
     if not isinstance(data, dict):
         raise HTTPException(502, "Could not read the answer. Please try again.")
     out = dict(base)

@@ -42,7 +42,7 @@ CARTO_API_KEY = _env("CARTO_API_KEY")
 
 # Anthropic Claude (alternative / fallback)
 ANTHROPIC_API_KEY = _env("ANTHROPIC_API_KEY")
-CLAUDE_MODEL = _env("CLAUDE_MODEL", "claude-sonnet-5-5") or "claude-sonnet-5-5"
+CLAUDE_MODEL = _env("CLAUDE_MODEL", "claude-sonnet-4-5") or "claude-sonnet-4-5"
 
 # ElevenLabs Neural Voice Pack settings
 ELEVENLABS_API_KEY = _env("ELEVENLABS_API_KEY")
